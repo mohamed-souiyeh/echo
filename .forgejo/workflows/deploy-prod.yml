@@ -1,0 +1,58 @@
+name: Build and Deploy Echo (Prod)
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: ./.forgejo/workflows/reusable-build.yml
+    with:
+      image_name: mohamed/echo
+    secrets: inherit
+
+  deploy:
+    needs: build
+    runs-on: docker
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v4
+
+      - name: Mint short-lived Infisical token
+        id: infisical
+        env:
+          INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
+          INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
+        run: |
+          TOKEN=$(curl -sS -X POST "https://eu.infisical.com/api/v1/auth/universal-auth/login" \
+            -H "Content-Type: application/json" \
+            -d "{\"clientId\":\"$INFISICAL_CLIENT_ID\",\"clientSecret\":\"$INFISICAL_CLIENT_SECRET\"}" \
+            | node -e "const fs=require('fs'); const d=JSON.parse(fs.readFileSync(0,'utf8')); if(!d.accessToken){console.error(d);process.exit(1);} console.log(d.accessToken);")
+          echo "::add-mask::$TOKEN"
+          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+
+      - name: Copy Compose file and deploy to prod
+        env:
+          SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          HOST: ${{ secrets.PROD_HOST_IP }}
+          INFISICAL_TOKEN: ${{ steps.infisical.outputs.token }}
+          IMAGE_URI: ${{ needs.build.outputs.image_uri }}
+        run: |
+          command -v ssh >/dev/null || (apt-get update && apt-get install -y --no-install-recommends openssh-client)
+          mkdir -p ~/.ssh
+          trap 'rm -f ~/.ssh/id_ed25519' EXIT
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+
+          scp -o StrictHostKeyChecking=accept-new docker-compose.deploy.yml deploy@"$HOST":/opt/apps/echo/docker-compose.yml
+
+          ssh -o StrictHostKeyChecking=accept-new deploy@"$HOST" "
+            set -e
+            cd /opt/apps/echo
+            INFISICAL_DOMAIN='https://eu.infisical.com' INFISICAL_TOKEN='$INFISICAL_TOKEN' IMAGE_URI='$IMAGE_URI' \
+              infisical run --env=prod --projectId=${{ secrets.INFISICAL_PROJECT_ID }} -- docker compose pull
+            INFISICAL_DOMAIN='https://eu.infisical.com' INFISICAL_TOKEN='$INFISICAL_TOKEN' IMAGE_URI='$IMAGE_URI' \
+              infisical run --env=prod --projectId=${{ secrets.INFISICAL_PROJECT_ID }} -- docker compose up -d --remove-orphans
+          "

@@ -1,0 +1,17 @@
+services:
+  echo:
+    image: ${IMAGE_URI}
+    container_name: echo-${APP_ENV:-app}
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT}:${HOST_PORT}"
+    volumes:
+      - ./.ssh:/.ssh
+    environment:
+      APP_ENV: ${APP_ENV}
+      PORT: ${HOST_PORT}
+      DB_HOST: ${DB_HOST}
+      DB_NAME: ${DB_NAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_PORT: ${DB_PORT}
+      DB_USER: ${DB_USER}
