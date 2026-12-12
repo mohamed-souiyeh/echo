@@ -45,15 +45,13 @@ jobs:
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           
-          pwd
-          ls
           
           scp -o StrictHostKeyChecking=accept-new docker-compose.deploy.yml deploy@"$HOST":/opt/apps/echo/docker-compose.yml
           
           ssh -o StrictHostKeyChecking=accept-new deploy@"$HOST" "
             set -e
             cd /opt/apps/echo
-            IMAGE_URI='$IMAGE_URI' INFISICAL_DOMAIN='https://eu.infisical.com' INFISICAL_TOKEN='$INFISICAL_TOKEN' IMAGE_URI='$IMAGE_URI' \
+            INFISICAL_DOMAIN='https://eu.infisical.com' INFISICAL_TOKEN='$INFISICAL_TOKEN' IMAGE_URI='$IMAGE_URI' \
               infisical run --env=staging --projectId=${{ secrets.INFISICAL_PROJECT_ID }} -- docker compose pull
             INFISICAL_DOMAIN='https://eu.infisical.com' INFISICAL_TOKEN='$INFISICAL_TOKEN' IMAGE_URI='$IMAGE_URI' \
               infisical run --env=staging --projectId=${{ secrets.INFISICAL_PROJECT_ID }} -- docker compose up -d --remove-orphans
