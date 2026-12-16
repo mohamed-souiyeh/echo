@@ -4,7 +4,18 @@
 
 Echo reimagines SSH—not just as a remote administration tunnel, but as a native, cryptographically authenticated transport layer for interactive Terminal User Interfaces (TUIs). Built in Go using the [Charm](https://charm.sh/) ecosystem (`Wish`, `Bubble Tea`, and `Lip Gloss`) backed by PostgreSQL, Echo delivers rich, stateful terminal applications without requiring users to install custom client binaries or manage browser sessions.
 
----
+## Table of Contents
+
+- [Rethinking SSH as an Application Transport](#rethinking-ssh-as-an-application-transport)
+- [System & Infrastructure Architecture](#system--infrastructure-architecture)
+  - [1. Network Topology & Blast-Radius Isolation](#1-network-topology--blast-radius-isolation)
+  - [2. Zero-Disk Secret Injection & CI/CD Pipeline](#2-zero-disk-secret-injection--cicd-pipeline)
+- [Security-by-Design Highlights](#security-by-design-highlights)
+- [Current Application Architecture](#application-architecture-current-state)
+- [Roadmap: Unlearning Stateless Habits & Refactoring for Go](#roadmap-unlearning-stateless-habits--refactoring-for-go)
+- [Engineering Reflection](#engineering-reflection)
+- [Running Locally](#running-locally)
+
 
 ## Rethinking SSH as an Application Transport
 
