@@ -28,6 +28,7 @@ func ChatMsgsListenerCmd(ctx context.Context, listeningChan <-chan comunication.
 	}
 }
 
+// TODO: refactor the waiting and handling of room joining.
 func JoinLobbyChatRoomCmd(hubReqChan chan<- workers.ClientHubReq, req workers.ClientHubReq) tea.Cmd {
 	return func() tea.Msg {
 		hubReqChan <- req

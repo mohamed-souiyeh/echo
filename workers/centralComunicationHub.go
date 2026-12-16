@@ -123,6 +123,7 @@ func (hub *ComunicationHub) createRoom(ctx context.Context, ID RoomID) error {
 	roomReqChan := make(chan HubRoomReq, 1024)
 	hub.Rooms[ID] = roomReqChan
 
+	// the room go routine
 	go func() {
 		msgsChannel := make(chan comunication.ClientMessage, 4096)
 		clients := make(map[ClientID]chan<- comunication.RoomMessage)

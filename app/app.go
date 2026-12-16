@@ -55,6 +55,9 @@ func NewApp() *App {
 	s, err := wish.NewServer(
 		wish.WithAddress(net.JoinHostPort(host, port)),
 		wish.WithHostKeyPath(".ssh/id_ed25519"),
+		// currently accepts all public keys but in the app there will be banning logic
+		ssh.PublicKeyAuth(func(ssh.Context, ssh.PublicKey) bool { return true }),
+		ssh.PasswordAuth(func(ssh.Context, string) bool { return false }),
 		wish.WithMiddleware(
 			app.echoMiddleware(),
 			activeterm.Middleware(),
@@ -172,6 +175,11 @@ func (a *App) echoMiddleware() wish.Middleware {
 	teaHandler := func(s ssh.Session) *tea.Program {
 
 		//pty, _, _ := s.Pty()
+		fmt.Println("User: ", s.User())
+		//fmt.Println(s.RemoteAddr().String())
+		//fmt.Println(s.LocalAddr().String())
+		//fmt.Println(s.Environ())
+		fmt.Println("public key: ", s.PublicKey())
 
 		m := tui.InitialRootModel(a.userRepo, a.CentralHubReqChan)
 

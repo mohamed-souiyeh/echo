@@ -1,75 +1,143 @@
 # Echo
 
-Simple terminal chat application served via SSH (probably over engineered for it's scale) - which means u only need a terminal and an ssh client to start using it!
+**A stateful, real-time terminal chat application served directly over SSH.**
 
+Echo reimagines SSH—not just as a remote administration tunnel, but as a native, cryptographically authenticated transport layer for interactive Terminal User Interfaces (TUIs). Built in Go using the [Charm](https://charm.sh/) ecosystem (`Wish`, `Bubble Tea`, and `Lip Gloss`) backed by PostgreSQL, Echo delivers rich, stateful terminal applications without requiring users to install custom client binaries or manage browser sessions.
 
-## ⚠️ Status: Work In Progress ⚠️
+---
 
-**Echo is currently under active development.** Core features like chat rooms and message persistence are not yet implemented. Authentication is the current focus. Expect bugs and incomplete functionality.
+## Rethinking SSH as an Application Transport
 
-## Features
+Most developers treat SSH strictly as a remote shell for server maintenance. **Echo treats SSH as an application transport protocol.**
 
-*   **SSH Access:** Connect using any standard SSH client.
-*   **Terminal UI:** Built using the lovely Bubble Tea framework.
-*   **(In Progress):** User Authentication (Signup/Login).
-*   **(Planned):**
-    *   a Lobby room Messaging
-    *   Persistent Chat History (using SQLite)
-    *   Real-time message broadcasting
+* **Zero Client Friction:** Anyone with an OpenSSH client (`ssh host -p 4242`) already has the runtime needed to connect, authenticate, and interact with a full-featured UI.
+* **Built-In Cryptographic Identity:** Rather than bolting authentication onto an insecure transport, Echo leverages SSH's native key-exchange and host verification handshake from the very first packet.
+* **Stateful, Persistent Sessions:** Unlike stateless HTTP request/response cycles, an SSH session maintains an open, bidirectional PTY stream—allowing a central Go concurrency hub to push live state updates directly to connected terminal viewports in real time.
 
-## Tech Stack
+---
 
-*   **Language:** Go
-*   **SSH Server:** `charmbracelet/wish`
-*   **Terminal UI (TUI):** `charmbracelet/bubbletea`
-*   **TUI Styling:** `charmbracelet/lipgloss`
-*   **Database:** SQLite (Embedded)
-*   **DB Migrations:** `golang-migrate/migrate`
-*   **DB Query Generation:** `sqlc`
+## System & Infrastructure Architecture
 
-## Getting Started (Running Locally)
+Echo is deployed on a self-hosted Proxmox homelab designed around **blast-radius isolation**, **zero-disk secret management**, and **immutable container artifacts**.
 
-These instructions are for developers or testers wanting to run the server locally.
+### 1. Network Topology & Blast-Radius Isolation
 
-1.  **Prerequisites:**
-    *   Go (version 1.24.1 or later)
-    *   An SSH client (`ssh`)
+Internal service-to-service communication is isolated on a private bridge network, while a mesh VPN overlay provides encrypted external access and automated TLS termination without exposing raw host ports to the public internet. (Still working on a way to expose it securely to the public internet.)
 
-2.  **Clone the repository:**
-    ```bash
-    git clone https://github.com/mohamed-souiyeh/Echo
-    cd Echo
-    ```
+```mermaid
+flowchart LR
+    User([SSH Client]) -->|Encrypted Mesh / TLS| Edge[App Host: Staging / Prod]
+    
+    subgraph Private_LAN [Isolated Internal Network]
+        direction TB
+        Git[Self-Hosted Git & OCI Registry]
+        Runner[CI Runner LXC<br/>Rootless Podman Socket]
+        DB[(Shared PostgreSQL 17<br/>Logical DB Isolation)]
+        
+        Git -->|Webhook Trigger Workflow On Push| Runner
+        Runner -->|Push Built Docker Images With Signed Tags| Git
+        Runner -->|SSH Push Deploy| Edge
+        Edge -->|Pull Image From Registry| Git
+        Edge -->|scram-sha-256 /32 ACL| DB
+    end
+```
 
-3.  **Set up the Database:**
-    *   The application uses an embedded SQLite database (`echo.db` by default for now).
-    *   The database migration is run automatically ont he server startup.
+* **Environment Separation:** Staging and Production run on completely separate compute LXCs (`apps-staging` and `apps-prod`) so runaway development builds cannot impact live user sessions.
+* **Database Isolation:** A single PostgreSQL 17 instance hosts logically isolated databases (`<app>_<env>_db`) owned by unprivileged, app-specific roles. Public access is revoked (`REVOKE ALL FROM PUBLIC`), and `pg_hba.conf` enforces strict `/32` host-level `scram-sha-256` authentication. Superuser credentials never enter CI.
 
-4.  **Generate SQLC Code:**
-    *   (If you modify `./db/queries/*.sql` files) Regenerate the Go database code:
-        ```bash
-        sqlc generate
-        ```
+### 2. Zero-Disk Secret Injection & CI/CD Pipeline
 
-5.  **Build the application:**
-    ```bash
-    go build -o echo .
-    ```
+No `.env` files ever touch the disk of a deployment target. Secrets are fetched into ephemeral memory at deployment time and injected directly into the container runtime.
 
-6.  **Run the server:**
-    ```bash
-    ./echo
-    # It should start listening for SSH connections on port 4242 by default.
-    ```
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Dev as Developer
+    participant Git as Forgejo (Git & Registry)
+    participant CI as CI Runner (Podman)
+    participant Vault as Infisical Cloud (Secrets)
+    participant Host as Target Compute LXC
 
-## Usage (Connecting)
+    Dev->>Git: Push to dev / main
+    Git->>CI: Trigger Reusable Build Workflow
+    CI->>CI: Build Distroless Non-Root Image
+    CI->>Git: Push Built Image To Regestry
+    CI->>Vault: Exchange Machine Identity for Short-Lived Token
+    Vault-->>CI: Return Masked Ephemeral Token
+    CI->>Host: SCP Compose Manifest + SSH Deploy (non-root user)
+    Host->>Vault: infisical run --env=<env> -- docker compose up
+    Note over Host: Secrets injected directly into container RAM.<br/>Zero .env files written to disk.
+```
 
-Once the server is running locally:
+---
 
-1.  Connect using your SSH client:
-    ```bash
-    ssh localhost -p 4242
-    ```
-2.  You should be presented with the authentication screen (Login/Signup). Follow the on-screen prompts.
+## Security-by-Design Highlights
 
+| Layer | Engineering Choice | Security Benefit |
+| :--- | :--- | :--- |
+| **Container Runtime** | `gcr.io/distroless/static:nonroot` (`UID 65532`) | Zero shell, package manager, or OS utilities inside the container; drastically reduces attack surface. |
+| **Host Permissions** | Dedicated `deploy` user (`docker` group only, no `sudo`) | Even if a deployment script is compromised, the deploy user lacks root escalation privileges on the host. |
+| **Stateful Persistence** | Pre-provisioned host volumes (`chown 65532:65532`, `chmod 700`) | Preserves SSH server host keys across container recreations without relaxing non-root container constraints. |
+| **Secret Management** | Runtime memory injection via `infisical run` | Eliminates stale `.env` files on host filesystems and prevents accidental secret leakage in backups or logs. |
+| **CI/CD Hygiene** | Reusable `workflow_call` templates & planned ephemeral test DBs | Prevents pipeline drift across environments and isolates automated integration tests from live data. |
 
+---
+
+## Application Architecture (Current State)
+
+Echo bridges an event-driven terminal UI with an asynchronous message-passing backend:
+
+* **SSH Gateway (`app/`):** Initializes the Charm `Wish` SSH server, manages host key persistence, and binds a dedicated `Bubble Tea` program instance to each incoming PTY session.
+* **TUI Layer (`tui/`):** Implements the Elm Architecture (`Model -> Update -> View`) for authentication forms, keybindings, and scrollable chat viewports styled with `Lip Gloss`.
+* **Concurrency Hub (`workers/`):** A centralized Go channel hub that registers active user sessions and broadcasts incoming messages across connected clients.
+* **Data Layer (`db/`):** Uses `sqlc` to compile raw SQL queries into type-safe Go code alongside versioned PostgreSQL migrations.
+
+---
+
+## Roadmap: Unlearning Stateless Habits & Refactoring for Go
+
+> **The Next Major Milestone:** Refactoring Echo from a NestJS-inspired layered layout into an idiomatic, domain-driven Go architecture built specifically for stateful concurrency.
+
+Coming from a TypeScript/NestJS background, the initial version of Echo inadvertently forced **stateless HTTP patterns** (rigid `services/` and `repository/` layers designed for short-lived request/response lifecycles) onto a **stateful, long-lived Go application**.
+
+The upcoming architectural refactor focuses on aligning the codebase with Go's strengths and SSH's persistent nature:
+
+1. **Idiomatic Go Package Boundaries:** Moving away from framework-style horizontal folders (`services/`, `utils/`, `types.go`) toward cohesive, domain-oriented packages (`internal/chat`, `internal/session`, `internal/auth`) where interfaces are defined by consumers, not producers.
+2. **Session-First Lifecycle Management:** Redesigning how user state, `context.Context` cancellation, and graceful shutdowns propagate when an SSH client disconnects abruptly—treating every connection as a first-class stateful actor rather than a stateless API caller.
+3. **Decoupling TUI State from Hub Mechanics:** Cleanly separating `Bubble Tea` UI rendering concerns from the underlying pub/sub message broker so the core chat engine can be tested independently of terminal I/O.
+4. **SSH-Native Identity & Banning:** Replace the TUI login/signup flow with native SSH public-key authentication, backed by a lightweight banlist based on public key fingerprints and IP addresses, to drop abusive connections at the handshake layer.
+---
+
+## Engineering Reflection
+
+Building Echo has been the most impactful project of my engineering journey so far. What started as a fun experiment to reimagine SSH and understand the protocol at a fundamental level ended up exposing major blind spots in how I design and structure software—pointing me directly toward the architectural lessons I always had a hunch I needed, even when I couldn't quite put a name to them.
+
+Along the way, Echo gave me a real proving ground to design and automate security across both the application architecture and the infrastructure running it, keeping security in mind from end to end rather than bolting it on afterward.
+
+Next, I'm excited to dive deep into Domain-Driven Design (DDD) and clear component boundaries—learning how to decouple core logic so every part of the system can be tested independently and thoroughly, pushing me toward building truly reliable, elegant software.
+
+---
+
+## Running Locally
+
+### Prerequisites
+* Go `1.24+`
+* PostgreSQL `17` (or Docker Compose)
+
+### Quick Start
+1. **Use the .env.examples provided to test it:**
+   ```bash
+   cp .env.db.example .env.db && cp .env.example .env
+   ```
+2. **Start PostgreSQL:**
+   ```bash
+   docker compose up -d postgres
+   ```
+3. **Run the SSH server:**
+   ```bash
+   go run main.go
+   ```
+4. **Connect via any SSH client:**
+   ```bash
+   ssh localhost -p 4242
+   ```
