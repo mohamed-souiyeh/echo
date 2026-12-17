@@ -2,7 +2,7 @@
 
 **A stateful, real-time terminal chat application served directly over SSH.**
 
-Echo reimagines SSH—not just as a remote administration tunnel, but as a native, cryptographically authenticated transport layer for interactive Terminal User Interfaces (TUIs). Built in Go using the [Charm](https://charm.sh/) ecosystem (`Wish`, `Bubble Tea`, and `Lip Gloss`) backed by PostgreSQL, Echo delivers rich, stateful terminal applications without requiring users to install custom client binaries or manage browser sessions.
+Echo reimagines SSH, not just as a remote administration tunnel, but as a native, cryptographically authenticated transport layer for interactive Terminal User Interfaces (TUIs). Built in Go using the [Charm](https://charm.sh/) ecosystem (`Wish`, `Bubble Tea`, and `Lip Gloss`) backed by PostgreSQL, Echo delivers rich, stateful terminal applications without requiring users to install custom client binaries or manage browser sessions.
 
 ## Table of Contents
 
@@ -11,7 +11,7 @@ Echo reimagines SSH—not just as a remote administration tunnel, but as a nativ
   - [1. Network Topology & Blast-Radius Isolation](#1-network-topology--blast-radius-isolation)
   - [2. Zero-Disk Secret Injection & CI/CD Pipeline](#2-zero-disk-secret-injection--cicd-pipeline)
 - [Security-by-Design Highlights](#security-by-design-highlights)
-- [Current Application Architecture](#application-architecture-current-state)
+- [Current Application Architecture](#Current-Application-Architecture)
 - [Roadmap: Unlearning Stateless Habits & Refactoring for Go](#roadmap-unlearning-stateless-habits--refactoring-for-go)
 - [Engineering Reflection](#engineering-reflection)
 - [Running Locally](#running-locally)
@@ -23,7 +23,7 @@ Most developers treat SSH strictly as a remote shell for server maintenance. **E
 
 * **Zero Client Friction:** Anyone with an OpenSSH client (`ssh host -p 4242`) already has the runtime needed to connect, authenticate, and interact with a full-featured UI.
 * **Built-In Cryptographic Identity:** Rather than bolting authentication onto an insecure transport, Echo leverages SSH's native key-exchange and host verification handshake from the very first packet.
-* **Stateful, Persistent Sessions:** Unlike stateless HTTP request/response cycles, an SSH session maintains an open, bidirectional PTY stream—allowing a central Go concurrency hub to push live state updates directly to connected terminal viewports in real time.
+* **Stateful, Persistent Sessions:** Unlike stateless HTTP request/response cycles, an SSH session maintains an open, bidirectional PTY stream, allowing a central Go concurrency hub to push live state updates directly to connected terminal viewports in real time.
 
 ---
 
@@ -37,12 +37,12 @@ Internal service-to-service communication is isolated on a private bridge networ
 
 ```mermaid
 flowchart LR
-    User([SSH Client]) -->|Encrypted Mesh / TLS| Edge[App Host: Staging / Prod]
+    User([SSH Client]) -->|SSH over Encrypted Mesh| Edge[App Host: Staging / Prod]
     
     subgraph Private_LAN [Isolated Internal Network]
         direction TB
         Git[Self-Hosted Git & OCI Registry]
-        Runner[CI Runner LXC<br/>Rootless Podman Socket]
+        Runner[CI Runner LXC]
         DB[(Shared PostgreSQL 17<br/>Logical DB Isolation)]
         
         Git -->|Webhook Trigger Workflow On Push| Runner
@@ -87,14 +87,19 @@ sequenceDiagram
 | Layer | Engineering Choice | Security Benefit |
 | :--- | :--- | :--- |
 | **Container Runtime** | `gcr.io/distroless/static:nonroot` (`UID 65532`) | Zero shell, package manager, or OS utilities inside the container; drastically reduces attack surface. |
-| **Host Permissions** | Dedicated `deploy` user (`docker` group only, no `sudo`) | Even if a deployment script is compromised, the deploy user lacks root escalation privileges on the host. |
 | **Stateful Persistence** | Pre-provisioned host volumes (`chown 65532:65532`, `chmod 700`) | Preserves SSH server host keys across container recreations without relaxing non-root container constraints. |
 | **Secret Management** | Runtime memory injection via `infisical run` | Eliminates stale `.env` files on host filesystems and prevents accidental secret leakage in backups or logs. |
 | **CI/CD Hygiene** | Reusable `workflow_call` templates & planned ephemeral test DBs | Prevents pipeline drift across environments and isolates automated integration tests from live data. |
 
+## Planned Security Improvements
+
+| Area                       | Current State / Trade-Off                                                                               | Planned Improvement                                                                                                                                           |
+| :------------------------- | :------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Deploy User Privileges** | `deploy` user lacks `sudo` but belongs to the `docker` group (effectively root-equivalent on that LXC). | Migrate to **rootless Docker / Podman** and maybe lock down CI SSH keys with `restrict,command="..."` forced commands so CI can only trigger vetted deploy scripts. |
+
 ---
 
-## Application Architecture (Current State)
+## Current Application Architecture
 
 Echo bridges an event-driven terminal UI with an asynchronous message-passing backend:
 
@@ -114,18 +119,19 @@ Coming from a TypeScript/NestJS background, the initial version of Echo inadvert
 The upcoming architectural refactor focuses on aligning the codebase with Go's strengths and SSH's persistent nature:
 
 1. **Idiomatic Go Package Boundaries:** Moving away from framework-style horizontal folders (`services/`, `utils/`, `types.go`) toward cohesive, domain-oriented packages (`internal/chat`, `internal/session`, `internal/auth`) where interfaces are defined by consumers, not producers.
-2. **Session-First Lifecycle Management:** Redesigning how user state, `context.Context` cancellation, and graceful shutdowns propagate when an SSH client disconnects abruptly—treating every connection as a first-class stateful actor rather than a stateless API caller.
+2. **Session-First Lifecycle Management:** Redesigning how user state, `context.Context` cancellation, and graceful shutdowns propagate when an SSH client disconnects abruptly, treating every connection as a first-class stateful actor rather than a stateless API caller.
 3. **Decoupling TUI State from Hub Mechanics:** Cleanly separating `Bubble Tea` UI rendering concerns from the underlying pub/sub message broker so the core chat engine can be tested independently of terminal I/O.
 4. **SSH-Native Identity & Banning:** Replace the TUI login/signup flow with native SSH public-key authentication, backed by a lightweight banlist based on public key fingerprints and IP addresses, to drop abusive connections at the handshake layer.
+
 ---
 
 ## Engineering Reflection
 
-Building Echo has been the most impactful project of my engineering journey so far. What started as a fun experiment to reimagine SSH and understand the protocol at a fundamental level ended up exposing major blind spots in how I design and structure software—pointing me directly toward the architectural lessons I always had a hunch I needed, even when I couldn't quite put a name to them.
+Building Echo has been the most impactful project of my engineering journey so far. What started as a fun experiment to reimagine SSH and understand the protocol at a fundamental level ended up exposing major blind spots in how I design and structure software, pointing me directly toward the architectural lessons I always had a hunch I needed, even when I couldn't quite put a name to them.
 
 Along the way, Echo gave me a real proving ground to design and automate security across both the application architecture and the infrastructure running it, keeping security in mind from end to end rather than bolting it on afterward.
 
-Next, I'm excited to dive deep into Domain-Driven Design (DDD) and clear component boundaries—learning how to decouple core logic so every part of the system can be tested independently and thoroughly, pushing me toward building truly reliable, elegant software.
+Next, I'm excited to dive deep into Domain-Driven Design (DDD) and clear component boundaries, learning how to decouple core logic so every part of the system can be tested independently and thoroughly, pushing me toward building truly reliable, elegant software.
 
 ---
 
@@ -133,7 +139,7 @@ Next, I'm excited to dive deep into Domain-Driven Design (DDD) and clear compone
 
 ### Prerequisites
 * Go `1.24+`
-* PostgreSQL `17` (or Docker Compose)
+* PostgreSQL `16` (or Docker Compose)
 
 ### Quick Start
 1. **Use the .env.examples provided to test it:**
@@ -152,3 +158,5 @@ Next, I'm excited to dive deep into Domain-Driven Design (DDD) and clear compone
    ```bash
    ssh localhost -p 4242
    ```
+
+<sub>*Note: AI was used to help structure, polish, and illustrate this README based on my own code, engineering notes, and design decisions.*</sub>
